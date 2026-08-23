@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SwitchCast - Web Receiver</title>
+    <style>
+        body { 
+            margin: 0; 
+            background-color: #0f0f0f; 
+            color: #ffffff; 
+            display: flex; 
+            flex-direction: column; 
+            align-items: center; 
+            justify-content: center; 
+            height: 100vh; 
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+        }
+        .container {
+            text-align: center;
+            width: 100%;
+            max-width: 1280px;
+        }
+        canvas { 
+            width: 100%; 
+            max-width: 1280px; 
+            aspect-ratio: 16 / 9;
+            background: #000; 
+            border: 2px solid #333;
+            border-radius: 8px;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.8); 
+            margin-bottom: 20px;
+        }
+        .controls { 
+            display: flex; 
+            gap: 15px; 
+            justify-content: center;
+        }
+        button { 
+            padding: 12px 24px; 
+            font-size: 16px; 
+            cursor: pointer; 
+            border: none; 
+            border-radius: 6px; 
+            background-color: #e60012; /* Nintendo Red */
+            color: white; 
+            font-weight: bold; 
+            transition: background-color 0.2s;
+        }
+        button:hover { 
+            background-color: #ff1a2b; 
+        }
+        button:disabled {
+            background-color: #555;
+            cursor: not-allowed;
+        }
+        #status { 
+            margin-top: 15px; 
+            font-size: 15px; 
+            color: #aaaaaa; 
+        }
+        .badge {
+            background: #222;
+            padding: 5px 10px;
+            border-radius: 4px;
+            font-size: 12px;
+            color: #4CAF50;
+            border: 1px solid #333;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2><span style="color: #e60012;">Switch</span>Cast Web</h2>
+        <canvas id="videoCanvas" width="1280" height="720"></canvas>
+        <div class="controls">
+            <button id="connectBtn">Conectar ao Switch (USB)</button>
+            <button id="disconnectBtn" disabled>Desconectar</button>
+        </div>
+        <div id="status">Pronto para conectar. Requer navegador com suporte a WebUSB.</div>
+        <div style="margin-top: 10px;">
+            <span class="badge" id="codecStatus">WebCodecs: Verificando...</span>
+            <span class="badge" id="usbStatus">WebUSB: Verificando...</span>
+        </div>
+    </div>
+
+    <script>
+        const connectBtn = document.getElementById('connectBtn');
+        const disconnectBtn = document.getElementById('disconnectBtn');
+        const status = document.getElementById('status');
+        const canvas = document.getElementById('videoCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        let usbDevice = null;
+        let videoDecoder = null;
+        
+        // Verifica suporte a APIs modernas
+        document.getElementById('codecStatus').innerText = ('VideoDecoder' in window) ? 'WebCodecs: Suportado' : 'WebCodecs: Não suportado';
+        document.getElementById('codecStatus').style.color = ('VideoDecoder' in window) ? '#4CAF50' : '#f44336';
+        
+        document.getElementById('usbStatus').innerText = ('usb' in navigator) ? 'WebUSB: Suportado' : 'WebUSB: Não suportado';
+        document.getElementById('usbStatus').style.color = ('usb' in navigator) ? '#4CAF50' : '#f44336';
+
+        // Configuração do WebCodecs H.264
+        function initDecoder() {
+            if (!('VideoDecoder' in window)) return null;
+            
+            const decoder = new VideoDecoder({
+                output: (frame) => {
+                    ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
+                    frame.close();
+                },
+                error: (e) => {
+                    console.error("Erro no decodificador:", e);
+                    status.innerText = "Erro na decodificação de vídeo: " + e.message;
+                }
+            });
+
+            decoder.configure({
+                codec: 'avc1.42E01F', // H.264 Baseline Profile (compatível com latência zero)
+                optimizeForLatency: true
+            });
+            
+            return decoder;
+        }
+
+        connectBtn.addEventListener('click', async () => {
+            if (!('usb' in navigator)) {
+                alert("Seu navegador não suporta WebUSB. Tente usar o Google Chrome ou Microsoft Edge no PC ou Android.");
+                return;
+            }
+
+            try {
+                status.innerText = "Aguardando seleção do dispositivo...";
+                // Vendor ID padrão do Switch: 0x057E
+                usbDevice = await navigator.usb.requestDevice({ filters: [{ vendorId: 0x057E }] });
+                
+                await usbDevice.open();
+                status.innerText = `Conectado ao: ${usbDevice.productName || 'Nintendo Switch'}`;
+                
+                if (usbDevice.configuration === null) {
+                    await usbDevice.selectConfiguration(1);
+                }
+                
+                // Tenta clamar a primeira interface disponível
+                await usbDevice.claimInterface(0);
+                
+                videoDecoder = initDecoder();
+                
+                connectBtn.disabled = true;
+                disconnectBtn.disabled = false;
+                status.innerText = "Interface USB aberta. Aguardando fluxo de dados do SysDVR/SwitchCast...";
+
+                // A partir daqui, o loop de leitura USB deve ser implementado.
+                // Exemplo teórico do loop de leitura (comentado pois requer o endpoint correto do dispositivo):
+                /*
+                const IN_ENDPOINT = 1; // Substituir pelo endpoint correto de IN
+                while (usbDevice && usbDevice.opened) {
+                    const result = await usbDevice.transferIn(IN_ENDPOINT, 65536);
+                    if (result.data && result.data.byteLength > 0) {
+                        // Parser do cabeçalho de 16 bytes e NALUs H.264...
+                        // const chunk = new EncodedVideoChunk({ type: 'key', timestamp: performance.now(), data: result.data });
+                        // videoDecoder.decode(chunk);
+                    }
+                }
+                */
+
+            } catch (error) {
+                console.error(error);
+                status.innerText = "Erro na conexão: " + error.message;
+            }
+        });
+
+        disconnectBtn.addEventListener('click', async () => {
+            if (usbDevice && usbDevice.opened) {
+                await usbDevice.close();
+            }
+            if (videoDecoder) {
+                videoDecoder.close();
+            }
+            usbDevice = null;
+            connectBtn.disabled = false;
+            disconnectBtn.disabled = true;
+            status.innerText = "Desconectado.";
+            ctx.clearRect(0, 0, canvas.width, canvas.height); // Limpa a tela
+        });
+    </script>
+</body>
+</html>
